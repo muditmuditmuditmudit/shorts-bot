@@ -62,12 +62,25 @@ def perf_summary(h):
 def gemini(prompt):
     model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    r = requests.post(
-        url, params={"key": os.environ["GEMINI_API_KEY"]},
-        json={"contents": [{"parts": [{"text": prompt}]}],
-              "generationConfig": {"responseMimeType": "application/json", "temperature": 1.0}},
-        timeout=120)
-    r.raise_for_status()
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 1.0},
+    }
+    for attempt in range(4):
+        r = requests.post(
+            url, params={"key": os.environ["GEMINI_API_KEY"]},
+            json=payload, timeout=120)
+        if r.status_code not in (429, 500, 502, 503, 504):
+            r.raise_for_status()
+            break
+        if attempt == 3:
+            raise RuntimeError(
+                f"Gemini remained unavailable after 4 attempts "
+                f"(HTTP {r.status_code}): {r.text[:1000]}")
+        wait = min(60, 5 * (2 ** attempt))
+        print(f"Gemini returned HTTP {r.status_code}; retrying in {wait}s...")
+        import time
+        time.sleep(wait)
     return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
 
 
