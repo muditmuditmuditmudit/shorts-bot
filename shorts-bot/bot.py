@@ -60,7 +60,7 @@ def perf_summary(h):
 
 
 def gemini(prompt):
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     r = requests.post(
         url, params={"key": os.environ["GEMINI_API_KEY"]},
