@@ -116,22 +116,39 @@ async def tts(text, path):
 
 # ---------- 3. footage ----------
 def fetch_clip(query, out, used):
+    headers = {"x-api-key": os.environ["COVERR_API_KEY"]}
+
     for q in (query, CFG["fallback_query"]):
-        r = requests.get(
-            "https://api.pexels.com/videos/search",
-            headers={"Authorization": os.environ["PEXELS_API_KEY"]},
-            params={"query": q, "orientation": "portrait", "per_page": 10},
-            timeout=30).json()
-        vids = [v for v in r.get("videos", []) if v["id"] not in used]
-        if not vids:
+        response = requests.get(
+            "https://api.coverr.co/videos",
+            headers=headers,
+            params={
+                "query": q,
+                "page_size": 20,
+                "filter": "is_premium:false",
+                "urls": "true",
+            },
+            timeout=30,
+        )
+        response.raise_for_status()
+        videos = [
+            video for video in response.json().get("hits", [])
+            if video.get("id") not in used
+            and video.get("urls", {}).get("mp4_download")
+        ]
+        if not videos:
             continue
-        v = random.choice(vids[:5])
-        used.add(v["id"])
-        files = [f for f in v["video_files"] if f["file_type"] == "video/mp4"]
-        files.sort(key=lambda f: abs((f.get("height") or 0) - 1920))
-        out.write_bytes(requests.get(files[0]["link"], timeout=180).content)
+
+        # Prefer portrait clips, but use landscape clips if necessary.
+        videos.sort(key=lambda video: not video.get("is_vertical", False))
+        video = random.choice(videos[:5])
+        download = requests.get(video["urls"]["mp4_download"], timeout=180)
+        download.raise_for_status()
+        out.write_bytes(download.content)
+        used.add(video["id"])
         return
-    raise RuntimeError(f"no footage for {query}")
+
+    raise RuntimeError(f"no free Coverr footage found for {query}")
 
 
 # ---------- 4. captions + assembly ----------
@@ -217,7 +234,7 @@ def upload(path, p):
     body = {
         "snippet": {
             "title": title,
-            "description": p["description"] + "\n\n#Shorts",
+            "description": p["description"] + "\n\nStock footage: Videos by Coverr https://coverr.co/?utm_source=shorts_bot&utm_medium=referral&utm_campaign=api\n\n#Shorts",
             "tags": p.get("tags", [])[:15],
             "categoryId": os.environ.get("YT_CATEGORY", "27"),  # 27 = Education
         },
