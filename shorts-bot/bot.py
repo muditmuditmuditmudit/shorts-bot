@@ -1,0 +1,287 @@
+"""Shorts bot: `python bot.py analyze` then `python bot.py make`."""
+import asyncio, datetime as dt, json, os, random, shutil, subprocess, sys
+from pathlib import Path
+
+import edge_tts
+import requests
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+
+ROOT = Path(__file__).parent
+CFG = json.loads((ROOT / "config.json").read_text())
+HIST = ROOT / "data" / "history.json"
+WORK = ROOT / "work"
+
+
+# ---------- helpers ----------
+def load():
+    return json.loads(HIST.read_text())
+
+
+def save(h):
+    HIST.write_text(json.dumps(h, indent=2))
+
+
+def creds():
+    return Credentials(
+        None,
+        refresh_token=os.environ["YT_REFRESH_TOKEN"],
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ["YT_CLIENT_ID"],
+        client_secret=os.environ["YT_CLIENT_SECRET"],
+    )
+
+
+def run(*args):
+    subprocess.run([str(a) for a in args], check=True)
+
+
+def duration(path):
+    out = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "csv=p=0", str(path)])
+    return float(out.strip())
+
+
+# ---------- 1. plan (LLM + performance feedback) ----------
+def perf_summary(h):
+    done = [v for v in h if v.get("stats", {}).get("views") is not None]
+    if not done:
+        return "No data yet. Experiment: pick varied hook styles and topics."
+    done.sort(key=lambda v: v["stats"]["views"], reverse=True)
+
+    def line(v):
+        s = v["stats"]
+        return (f'- "{v["title"]}" | hook: {v["hook_style"]} | views {s.get("views")} '
+                f'| avg % viewed {s.get("avg_pct")} | likes {s.get("likes")}')
+    return ("BEST:\n" + "\n".join(map(line, done[:5])) +
+            "\nWORST:\n" + "\n".join(map(line, done[-5:])))
+
+
+def gemini(prompt):
+    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    r = requests.post(
+        url, params={"key": os.environ["GEMINI_API_KEY"]},
+        json={"contents": [{"parts": [{"text": prompt}]}],
+              "generationConfig": {"responseMimeType": "application/json", "temperature": 1.0}},
+        timeout=120)
+    r.raise_for_status()
+    return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+
+
+def plan(h):
+    used_hooks = [v["hook_style"] for v in h]
+    prompt = f"""You run a YouTube Shorts channel. Niche: {CFG['niche']}. Audience: {CFG['audience']}.
+
+Past performance (learn from it; double down on what works, drop what doesn't):
+{perf_summary(h)}
+
+Hook styles used so far: {used_hooks}
+Available hook styles: {CFG['hook_styles']}
+If there are fewer than 15 videos of data, choose the least-used hook style to experiment.
+
+Titles already made (do NOT repeat topics): {[v['title'] for v in h][-60:]}
+
+Write the next Short. Rules:
+- About {CFG['target_words']} words of narration total (25-40 seconds spoken).
+- First sentence is a strong hook in the chosen style. End with a satisfying close, no "like and subscribe".
+- Split into 5-8 scenes. Each scene has short narration and a 2-3 word stock-footage search query
+  that is concrete and filmable (e.g. "ocean waves", "person typing").
+- {CFG['extra_rules']}
+
+Return ONLY JSON:
+{{"topic": str, "title": str (max 80 chars, no hashtags), "description": str (2 sentences),
+ "tags": [str], "hook_style": str,
+ "scenes": [{{"narration": str, "visual_query": str}}]}}"""
+    p = gemini(prompt)
+    assert len(p["scenes"]) >= 4, "too few scenes"
+    return p
+
+
+# ---------- 2. voice ----------
+async def tts(text, path):
+    comm = edge_tts.Communicate(text, CFG["voice"], rate=CFG.get("rate", "+0%"),
+                                boundary="WordBoundary")
+    words = []
+    with open(path, "wb") as f:
+        async for ch in comm.stream():
+            if ch["type"] == "audio":
+                f.write(ch["data"])
+            elif ch["type"] == "WordBoundary":
+                words.append((ch["text"], ch["offset"] / 1e7, ch["duration"] / 1e7))
+    return words
+
+
+# ---------- 3. footage ----------
+def fetch_clip(query, out, used):
+    for q in (query, CFG["fallback_query"]):
+        r = requests.get(
+            "https://api.pexels.com/videos/search",
+            headers={"Authorization": os.environ["PEXELS_API_KEY"]},
+            params={"query": q, "orientation": "portrait", "per_page": 10},
+            timeout=30).json()
+        vids = [v for v in r.get("videos", []) if v["id"] not in used]
+        if not vids:
+            continue
+        v = random.choice(vids[:5])
+        used.add(v["id"])
+        files = [f for f in v["video_files"] if f["file_type"] == "video/mp4"]
+        files.sort(key=lambda f: abs((f.get("height") or 0) - 1920))
+        out.write_bytes(requests.get(files[0]["link"], timeout=180).content)
+        return
+    raise RuntimeError(f"no footage for {query}")
+
+
+# ---------- 4. captions + assembly ----------
+def ass_time(t):
+    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
+
+
+ASS_HEAD = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,DejaVu Sans,84,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,7,2,2,60,60,620,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+
+def write_ass(all_words, path):
+    groups = [all_words[i:i + 3] for i in range(0, len(all_words), 3)]
+    lines = [ASS_HEAD]
+    for i, g in enumerate(groups):
+        start = g[0][1]
+        end = groups[i + 1][0][1] if i + 1 < len(groups) else g[-1][1] + g[-1][2]
+        text = " ".join(w[0] for w in g).upper().replace("{", "").replace("}", "")
+        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Default,,0,0,0,,{text}\n")
+    path.write_text("".join(lines))
+
+
+def build_video(p):
+    if WORK.exists():
+        shutil.rmtree(WORK)
+    WORK.mkdir()
+    used, all_words, offset = set(), [], 0.0
+    scene_vids, scene_auds = [], []
+
+    for i, sc in enumerate(p["scenes"]):
+        aud, raw, vid = WORK / f"a{i}.mp3", WORK / f"c{i}.mp4", WORK / f"s{i}.mp4"
+        words = asyncio.run(tts(sc["narration"], aud))
+        d = duration(aud) + 0.15
+        all_words += [(w, s + offset, dur) for w, s, dur in words]
+        offset += d
+        fetch_clip(sc["visual_query"], raw, used)
+        run("ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", raw,
+            "-t", f"{d:.2f}", "-an",
+            "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", vid)
+        # pad audio so it matches the scene length exactly
+        padded = WORK / f"p{i}.m4a"
+        run("ffmpeg", "-y", "-loglevel", "error", "-i", aud, "-af", "apad",
+            "-t", f"{d:.2f}", "-c:a", "aac", "-ar", "44100", padded)
+        scene_vids.append(vid)
+        scene_auds.append(padded)
+
+    def concat(files, out):
+        lst = WORK / (out.stem + ".txt")
+        lst.write_text("".join(f"file '{f.resolve()}'\n" for f in files))
+        run("ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
+            "-i", lst, "-c", "copy", out)
+
+    concat(scene_vids, WORK / "video.mp4")
+    concat(scene_auds, WORK / "audio.m4a")
+    ass = WORK / "subs.ass"
+    write_ass(all_words, ass)
+
+    final = WORK / "final.mp4"
+    run("ffmpeg", "-y", "-loglevel", "error", "-i", WORK / "video.mp4", "-i", WORK / "audio.m4a",
+        "-vf", f"subtitles={ass}", "-c:v", "libx264", "-preset", "veryfast",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "-movflags", "+faststart", final)
+    print(f"built {final} ({duration(final):.1f}s)")
+    return final
+
+
+# ---------- 5. upload ----------
+def upload(path, p):
+    yt = build("youtube", "v3", credentials=creds())
+    title = p["title"][:90]
+    if "#shorts" not in title.lower():
+        title += " #Shorts"
+    body = {
+        "snippet": {
+            "title": title,
+            "description": p["description"] + "\n\n#Shorts",
+            "tags": p.get("tags", [])[:15],
+            "categoryId": os.environ.get("YT_CATEGORY", "27"),  # 27 = Education
+        },
+        "status": {
+            "privacyStatus": os.environ.get("PRIVACY", "private"),
+            "selfDeclaredMadeForKids": False,
+        },
+    }
+    media = MediaFileUpload(str(path), mimetype="video/mp4", resumable=True)
+    req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
+    resp = None
+    while resp is None:
+        _, resp = req.next_chunk()
+    print("uploaded", resp["id"])
+    return resp["id"]
+
+
+def make():
+    h = load()
+    p = plan(h)
+    print("plan:", p["title"], "|", p["hook_style"])
+    final = build_video(p)
+    vid = upload(final, p)
+    h.append({"video_id": vid, "title": p["title"], "topic": p["topic"],
+              "hook_style": p["hook_style"], "date": dt.date.today().isoformat(),
+              "stats": {}})
+    save(h)
+
+
+# ---------- 6. analytics feedback ----------
+def analyze():
+    h = load()
+    if not h:
+        return
+    c = creds()
+    yt = build("youtube", "v3", credentials=c)
+    ya = build("youtubeAnalytics", "v2", credentials=c)
+    by_id = {v["video_id"]: v for v in h}
+    ids = list(by_id)
+    for i in range(0, len(ids), 50):
+        r = yt.videos().list(part="statistics", id=",".join(ids[i:i + 50])).execute()
+        for it in r.get("items", []):
+            st = it["statistics"]
+            by_id[it["id"]].setdefault("stats", {}).update(
+                views=int(st.get("viewCount", 0)),
+                likes=int(st.get("likeCount", 0)),
+                comments=int(st.get("commentCount", 0)))
+    today = dt.date.today()
+    for v in h:
+        age = (today - dt.date.fromisoformat(v["date"])).days
+        if age < 2 or age > 60:
+            continue
+        try:
+            r = ya.reports().query(
+                ids="channel==MINE", startDate=v["date"], endDate=today.isoformat(),
+                metrics="averageViewPercentage,averageViewDuration",
+                filters=f"video=={v['video_id']}").execute()
+            row = (r.get("rows") or [[None, None]])[0]
+            v["stats"]["avg_pct"], v["stats"]["avg_sec"] = row[0], row[1]
+        except Exception as e:  # analytics lags; don't crash the run
+            print("analytics skipped for", v["video_id"], e)
+    save(h)
+    print("analyzed", len(h), "videos")
+
+
+if __name__ == "__main__":
+    {"make": make, "analyze": analyze}[sys.argv[1]]()
