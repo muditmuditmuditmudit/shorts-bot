@@ -1,32 +1,28 @@
 name: shorts
 on:
-  # Scheduled uploads are temporarily paused while the illustrated-story renderer is built.
   workflow_dispatch:
     inputs:
       task:
-        description: "Choose what the bot should do"
+        description: "Choose a safe task"
         required: true
         type: choice
-        default: analyze
+        default: preview
         options:
+          - preview
           - analyze
-          - make
-          - both
 
 concurrency:
   group: shorts-bot-scheduled
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-  COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
   YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
   YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
   YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-  PRIVACY: private
 
 defaults:
   run:
@@ -43,21 +39,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
-      - name: Run adaptive schedule
-        if: github.event_name == 'schedule'
-        run: python bot.py scheduled
-      - name: Analyze performance
-        if: github.event_name == 'workflow_dispatch' && (inputs.task == 'analyze' || inputs.task == 'both')
-        run: python bot.py analyze
-      - name: Generate and upload Short
-        if: github.event_name == 'workflow_dispatch' && (inputs.task == 'make' || inputs.task == 'both')
-        run: python bot.py make
-      - name: Save history
-        if: always()
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Render animated story preview
+        if: inputs.task == 'preview'
         run: |
-          git config user.name "shorts-bot"
-          git config user.email "shorts-bot@users.noreply.github.com"
-          git add data/history.json
-          if [ -f data/schedule.json ]; then git add data/schedule.json; fi
-          git diff --cached --quiet || (git commit -m "update history" && git push)
+          npm ci
+          npx playwright install chromium --with-deps
+          npm run preview --prefix animation
+      - name: Upload preview artifact
+        if: inputs.task == 'preview'
+        uses: actions/upload-artifact@v4
+        with:
+          name: animated-story-preview
+          path: shorts-bot/animation/preview.mp4
+          if-no-files-found: error
+      - name: Analyze performance
+        if: inputs.task == 'analyze'
+        run: python bot.py analyze
