@@ -44,9 +44,10 @@ jobs:
       - name: Render animated story preview
         if: inputs.task == 'preview'
         run: |
-          npm ci
+          cd animation
+          npm install
           npx playwright install chromium --with-deps
-          npm run preview --prefix animation
+          npm run preview
       - name: Upload preview artifact
         if: inputs.task == 'preview'
         uses: actions/upload-artifact@v4
