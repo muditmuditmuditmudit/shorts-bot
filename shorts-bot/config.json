@@ -1,10 +1,9 @@
 {
-  "niche": "surprising science and psychology facts",
-  "audience": "curious people aged 16-35",
+  "niche": "mysterious true stories, strange historical events, unexplained coincidences, and clever real-world mysteries",
+  "audience": "curious general audience",
   "voice": "en-US-AndrewNeural",
-  "rate": "+8%",
-  "target_words": 90,
-  "hook_styles": ["shocking_stat", "direct_question", "bold_claim", "story_open", "myth_bust"],
-  "fallback_query": "abstract light background",
-  "extra_rules": "Only state facts you are highly confident are true. No medical advice. No clickbait that the video does not deliver on."
+  "rate": "+0%",
+  "target_words": 115,
+  "hook_styles": ["impossible_question", "mystery_open", "strange_detail", "unexpected_reveal"],
+  "extra_rules": "Use only verifiable, non-graphic stories. Never invent a real-world claim. Build a clear mystery, escalating clues, and a satisfying reveal. No stock footage. The visual plan must describe original animated character actions and 3D environments."
 }
