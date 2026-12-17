@@ -3,6 +3,16 @@ on:
   schedule:
     - cron: "0 9 * * *"
   workflow_dispatch:
+    inputs:
+      task:
+        description: "Choose what the bot should do"
+        required: true
+        type: choice
+        default: analyze
+        options:
+          - analyze
+          - make
+          - both
 
 permissions:
   contents: write
@@ -31,8 +41,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python bot.py analyze
-      - run: python bot.py make
+      - name: Analyze performance
+        if: github.event_name == 'schedule' || inputs.task == 'analyze' || inputs.task == 'both'
+        run: python bot.py analyze
+      - name: Generate and upload Short
+        if: github.event_name == 'schedule' || inputs.task == 'make' || inputs.task == 'both'
+        run: python bot.py make
       - name: Save history
         if: always()
         run: |
