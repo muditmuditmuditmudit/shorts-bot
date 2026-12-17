@@ -27,12 +27,12 @@ try{
  try{await page.waitForFunction(()=>window.ready===true,{timeout:60000});}
  catch(e){console.error('Scene startup failed. Page URL:',page.url());console.error('Scene startup error:',e.message);throw e;}
  const frames=path.join(root,'frames');fs.rmSync(frames,{recursive:true,force:true});fs.mkdirSync(frames,{recursive:true});
- const total=144;
+ const total=288;
  for(let f=0;f<total;f++){
   const data=await page.evaluate(f=>{window.renderFrame(f);return document.querySelector('canvas').toDataURL('image/jpeg',.88);},f);
   fs.writeFileSync(path.join(frames,`f${String(f).padStart(4,'0')}.jpg`),Buffer.from(data.split(',')[1],'base64'));
   if(f%24===0)console.log(`Rendered ${f}/${total} frames`);
  }
- execFileSync('ffmpeg',['-y','-hide_banner','-loglevel','error','-framerate','12','-i',path.join(frames,'f%04d.jpg'),'-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-movflags','+faststart',out],{stdio:'inherit'});
+ execFileSync('ffmpeg',['-y','-hide_banner','-loglevel','error','-framerate','24','-i',path.join(frames,'f%04d.jpg'),'-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-movflags','+faststart',out],{stdio:'inherit'});
  console.log('Preview created:',out);
 }finally{if(browser)await browser.close();server.close();}
