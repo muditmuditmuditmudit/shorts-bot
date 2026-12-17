@@ -57,7 +57,7 @@ export function buildStation(THREE, scene) {
   }
 
   // Rear wall, brick courses, stone piers and tall arched window bays.
-  box(scene,[15,9.2,0.65],'#39434f',[0,4.55,-10.5]);
+  box(scene,[3.0,9.2,0.65],'#39434f',[-6.0,4.55,-10.5]);\n  box(scene,[3.0,9.2,0.65],'#39434f',[6.0,4.55,-10.5]);\n  box(scene,[9.0,2.0,0.65],'#39434f',[0,8.15,-10.5]);
   for(let row=0;row<12;row++){
     for(let col=0;col<22;col++){
       if(row>2 && row<10 && col>4 && col<17) continue;
