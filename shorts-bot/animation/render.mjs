@@ -3,12 +3,15 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-const root=path.resolve('animation'), out=path.join(root,'preview.mp4');
+
+// The workflow runs this script from shorts-bot/animation.
+const root=path.resolve('.');
+const out=path.join(root,'preview.mp4');
 const server=http.createServer((req,res)=>{
  const name=decodeURIComponent((req.url||'/').split('?')[0]);
  const file=path.resolve(root,'.'+name);
  if(!file.startsWith(root)){res.writeHead(403);return res.end();}
- if(!fs.existsSync(file)){res.writeHead(404);return res.end('not found');}
+ if(!fs.existsSync(file)){console.error('404:',name);res.writeHead(404);return res.end('not found');}
  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.html')?'text/html':'application/octet-stream');
  fs.createReadStream(file).pipe(res);
 }).listen(0,'127.0.0.1');
