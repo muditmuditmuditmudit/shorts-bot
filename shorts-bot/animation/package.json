@@ -1,0 +1,1 @@
+{"private":true,"type":"module","scripts":{"preview":"node render.mjs"},"dependencies":{"playwright":"1.49.1"}}
