@@ -50,21 +50,35 @@ export function buildStation(THREE, scene) {
   // Main stone platform and patterned paving: the floor reads as a real built set.
   box(scene,[15,0.44,32],'#333d49',[0,-0.25,-4]);
   const tileGeo=new THREE.BoxGeometry(0.88,0.045,0.88), tileMatA=standard('#59616a'), tileMatB=standard('#454f5b');
+  const tileA=new THREE.InstancedMesh(tileGeo,tileMatA,176), tileB=new THREE.InstancedMesh(tileGeo,tileMatB,176);
+  const tileDummy=new THREE.Object3D(); let ia=0, ib=0;
   for(let row=0;row<22;row++) for(let col=0;col<16;col++){
-    const tile=new THREE.Mesh(tileGeo,((row+col)%2===0)?tileMatA:tileMatB);
-    tile.position.set(-6.6+col*0.88,-0.015,9-row*0.92);
-    tile.receiveShadow=true; scene.add(tile);
+    tileDummy.position.set(-6.6+col*0.88,-0.015,9-row*0.92);
+    tileDummy.updateMatrix();
+    if((row+col)%2===0) tileA.setMatrixAt(ia++,tileDummy.matrix);
+    else tileB.setMatrixAt(ib++,tileDummy.matrix);
   }
+  tileA.instanceMatrix.needsUpdate=true; tileB.instanceMatrix.needsUpdate=true;
+  tileA.receiveShadow=true; tileB.receiveShadow=true; scene.add(tileA,tileB);
 
   // Rear wall, brick courses, stone piers and tall arched window bays.
   box(scene,[3.0,9.2,0.65],'#39434f',[-6.0,4.55,-10.5]);\n  box(scene,[3.0,9.2,0.65],'#39434f',[6.0,4.55,-10.5]);\n  box(scene,[9.0,2.0,0.65],'#39434f',[0,8.15,-10.5]);
+  const brickGeo=new THREE.BoxGeometry(0.62,0.26,0.10);
+  const brickA=new THREE.InstancedMesh(brickGeo,standard('#805844'),96);
+  const brickB=new THREE.InstancedMesh(brickGeo,standard('#6c4c3e'),96);
+  const brickDummy=new THREE.Object3D(); let ba=0, bb=0;
   for(let row=0;row<12;row++){
     for(let col=0;col<22;col++){
       if(row>2 && row<10 && col>4 && col<17) continue;
-      box(scene,[0.62,0.26,0.10],(row+col)%3===0?'#805844':'#6c4c3e',
-        [-7.05+col*0.66,0.7+row*0.72,-10.12],{castShadow:false});
+      brickDummy.position.set(-7.05+col*0.66,0.7+row*0.72,-10.12);
+      brickDummy.updateMatrix();
+      if((row+col)%3===0 && ba<96) brickA.setMatrixAt(ba++,brickDummy.matrix);
+      else if(bb<96) brickB.setMatrixAt(bb++,brickDummy.matrix);
     }
   }
+  brickA.count=ba; brickB.count=bb;
+  brickA.instanceMatrix.needsUpdate=true; brickB.instanceMatrix.needsUpdate=true;
+  scene.add(brickA,brickB);
   for(const x of [-6.2,-3.2,0,3.2,6.2]){
     box(scene,[0.72,8.8,0.92],'#7a685b',[x,4.35,-9.95]);
     box(scene,[1.05,0.34,1.15],'#aa8c70',[x,0.35,-9.92]);
