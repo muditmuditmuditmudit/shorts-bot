@@ -62,7 +62,9 @@ export function buildStation(THREE, scene) {
   tileA.receiveShadow=true; tileB.receiveShadow=true; scene.add(tileA,tileB);
 
   // Rear wall, brick courses, stone piers and tall arched window bays.
-  box(scene,[3.0,9.2,0.65],'#39434f',[-6.0,4.55,-10.5]);\n  box(scene,[3.0,9.2,0.65],'#39434f',[6.0,4.55,-10.5]);\n  box(scene,[9.0,2.0,0.65],'#39434f',[0,8.15,-10.5]);
+  box(scene,[3.0,9.2,0.65],'#39434f',[-6.0,4.55,-10.5]);
+  box(scene,[3.0,9.2,0.65],'#39434f',[6.0,4.55,-10.5]);
+  box(scene,[9.0,2.0,0.65],'#39434f',[0,8.15,-10.5]);
   const brickGeo=new THREE.BoxGeometry(0.62,0.26,0.10);
   const brickA=new THREE.InstancedMesh(brickGeo,standard('#805844'),96);
   const brickB=new THREE.InstancedMesh(brickGeo,standard('#6c4c3e'),96);
