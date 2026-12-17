@@ -31,7 +31,7 @@ defaults:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - name: Install FFmpeg
@@ -48,6 +48,20 @@ jobs:
           npm install
           npx playwright install chromium --with-deps
           npm run preview
+      - name: Verify preview duration and audio
+        if: inputs.task == 'preview'
+        run: |
+          cd animation
+          python - <<'PY'
+          import json, subprocess
+          raw = subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration:stream=codec_type','-of','json','preview.mp4'])
+          info = json.loads(raw)
+          duration = float(info['format']['duration'])
+          kinds = {stream['codec_type'] for stream in info.get('streams', [])}
+          print(f'Preview duration: {duration:.2f}s; streams: {sorted(kinds)}')
+          if duration < 40 or 'audio' not in kinds or 'video' not in kinds:
+              raise SystemExit('Preview failed duration/audio validation')
+          PY
       - name: Upload preview artifact
         if: inputs.task == 'preview'
         uses: actions/upload-artifact@v4
