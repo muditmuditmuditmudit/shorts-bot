@@ -1,5 +1,91 @@
 import * as THREE from './three.module.js';
 
+
+const proceduralCache = new Map();
+
+function proceduralMaps(kind, baseColor) {
+  const key = kind + ':' + baseColor;
+  if (proceduralCache.has(key)) return proceduralCache.get(key);
+  const canvas = document.createElement('canvas');
+  canvas.width = 512; canvas.height = 512;
+  const c = canvas.getContext('2d');
+  c.fillStyle = baseColor; c.fillRect(0,0,512,512);
+  let seed = 1709;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  for (let i=0;i<9000;i++) {
+    const light = rnd() > 0.5, a = 0.025 + rnd()*0.075;
+    c.fillStyle = light ? 'rgba(255,255,255,'+a+')' : 'rgba(0,0,0,'+a+')';
+    const size = kind === 'metal' ? 1+rnd()*2 : 1+rnd()*4;
+    c.fillRect(rnd()*512,rnd()*512,size,size);
+  }
+  if (kind === 'stone' || kind === 'brick') {
+    c.lineWidth = 2;
+    for (let y=0;y<512;y+=64) {
+      c.strokeStyle='rgba(8,12,18,0.24)';
+      c.beginPath(); c.moveTo(0,y); c.lineTo(512,y); c.stroke();
+      const offset = ((y/64)%2)*34;
+      for (let x=-40+offset;x<560;x+=102) {
+        c.beginPath(); c.moveTo(x,y); c.lineTo(x,y+64); c.stroke();
+      }
+    }
+    if (kind === 'stone') {
+      for(let i=0;i<65;i++){
+        const x=rnd()*512, y=rnd()*512, r=12+rnd()*34;
+        c.strokeStyle='rgba(255,255,255,0.055)'; c.lineWidth=1+rnd()*2;
+        c.beginPath(); c.ellipse(x,y,r,r*(0.35+rnd()*0.4),rnd()*3,0,Math.PI*2); c.stroke();
+      }
+    }
+  } else if (kind === 'wood') {
+    for(let i=0;i<130;i++){
+      const y=rnd()*512, alpha=0.04+rnd()*0.12;
+      c.strokeStyle=rnd()>0.5?'rgba(255,224,170,'+alpha+')':'rgba(36,18,8,'+alpha+')';
+      c.lineWidth=1+rnd()*3;
+      c.beginPath(); c.moveTo(0,y); c.bezierCurveTo(150,y-8,350,y+8,512,y-3); c.stroke();
+    }
+    for(let i=0;i<8;i++){
+      const x=rnd()*512,y=rnd()*512;
+      c.strokeStyle='rgba(42,22,12,0.22)';c.lineWidth=2;
+      c.beginPath();c.ellipse(x,y,10+rnd()*18,4+rnd()*7,0,0,Math.PI*2);c.stroke();
+    }
+  } else if (kind === 'metal') {
+    for(let i=0;i<220;i++){
+      c.strokeStyle='rgba(220,232,242,'+(0.025+rnd()*0.09)+')';
+      c.lineWidth=1+rnd()*2;
+      const x=rnd()*512,y=rnd()*512;
+      c.beginPath();c.moveTo(x,y);c.lineTo(x+4+rnd()*42,y+(rnd()-0.5)*4);c.stroke();
+    }
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  const bump = map.clone(); bump.colorSpace = THREE.NoColorSpace; bump.needsUpdate = true;
+  const result={map,bump}; proceduralCache.set(key,result); return result;
+}
+
+function surfaceMaterial(color, kind, options={}) {
+  const maps=proceduralMaps(kind,color), repeats=options.repeat || [1,1];
+  maps.map.repeat.set(repeats[0],repeats[1]); maps.bump.repeat.set(repeats[0],repeats[1]);
+  return new THREE.MeshStandardMaterial({
+    map:maps.map, bumpMap:maps.bump, bumpScale:options.bumpScale || 0.045,
+    roughness:options.roughness ?? 0.86, metalness:options.metalness || 0
+  });
+}
+
+function clockFaceTexture() {
+  const canvas=document.createElement('canvas'); canvas.width=512; canvas.height=512;
+  const c=canvas.getContext('2d');
+  c.fillStyle='#e7dfcc'; c.fillRect(0,0,512,512);
+  c.beginPath(); c.arc(256,256,245,0,Math.PI*2); c.fillStyle='#f1eadb'; c.fill();
+  c.strokeStyle='#a98756'; c.lineWidth=10; c.stroke();
+  c.textAlign='center'; c.textBaseline='middle'; c.fillStyle='#252b31'; c.font='bold 43px Georgia';
+  for(let n=1;n<=12;n++){
+    const a=n*Math.PI/6, x=256+Math.sin(a)*178, y=256-Math.cos(a)*178;
+    c.fillText(String(n),x,y);
+  }
+  c.fillStyle='#a98756'; c.beginPath(); c.arc(256,256,9,0,Math.PI*2); c.fill();
+  const tex=new THREE.CanvasTexture(canvas); tex.colorSpace=THREE.SRGBColorSpace; return tex;
+}
+
 function standard(color, extra={}) {
   return new THREE.MeshStandardMaterial({color, roughness:0.84, ...extra});
 }
@@ -49,7 +135,7 @@ export function buildStation(THREE, scene) {
 
   // Main stone platform and patterned paving: the floor reads as a real built set.
   box(scene,[15,0.44,32],'#333d49',[0,-0.25,-4]);
-  const tileGeo=new THREE.BoxGeometry(0.88,0.045,0.88), tileMatA=standard('#59616a'), tileMatB=standard('#454f5b');
+  const tileGeo=new THREE.BoxGeometry(0.88,0.045,0.88), tileMatA=surfaceMaterial('#59616a','stone',{repeat:[1,1],bumpScale:0.035}), tileMatB=surfaceMaterial('#454f5b','stone',{repeat:[1,1],bumpScale:0.035});
   const tileA=new THREE.InstancedMesh(tileGeo,tileMatA,176), tileB=new THREE.InstancedMesh(tileGeo,tileMatB,176);
   const tileDummy=new THREE.Object3D(); let ia=0, ib=0;
   for(let row=0;row<22;row++) for(let col=0;col<16;col++){
@@ -66,8 +152,8 @@ export function buildStation(THREE, scene) {
   box(scene,[3.0,9.2,0.65],'#39434f',[6.0,4.55,-10.5]);
   box(scene,[9.0,2.0,0.65],'#39434f',[0,8.15,-10.5]);
   const brickGeo=new THREE.BoxGeometry(0.62,0.26,0.10);
-  const brickA=new THREE.InstancedMesh(brickGeo,standard('#805844'),96);
-  const brickB=new THREE.InstancedMesh(brickGeo,standard('#6c4c3e'),96);
+  const brickA=new THREE.InstancedMesh(brickGeo,surfaceMaterial('#805844','brick',{repeat:[1.5,1],bumpScale:0.025}),96);
+  const brickB=new THREE.InstancedMesh(brickGeo,surfaceMaterial('#6c4c3e','brick',{repeat:[1.5,1],bumpScale:0.025}),96);
   const brickDummy=new THREE.Object3D(); let ba=0, bb=0;
   for(let row=0;row<12;row++){
     for(let col=0;col<22;col++){
@@ -119,20 +205,18 @@ export function buildStation(THREE, scene) {
   box(scene,[0.12,0.12,24],'#88745c',[7.25,5.6,-3.8]);
 
   // Main station clock: deep rim, enamel face, numerals and two animated hands.
-  const clock=new THREE.Group(); clock.position.set(0,6.15,-9.35); scene.add(clock); objects.clock=clock;
-  const rim=new THREE.Mesh(new THREE.TorusGeometry(1.12,0.13,14,64),standard('#b18b51',{metalness:0.7,roughness:0.36})); clock.add(rim);
-  const face=new THREE.Mesh(new THREE.CircleGeometry(1.02,64),standard('#e9dfca',{roughness:0.48})); face.position.z=0.03; clock.add(face);
-  const center=new THREE.Mesh(new THREE.SphereGeometry(0.09,16,12),standard('#9a7548')); center.position.z=0.14; clock.add(center);
-  for(let i=0;i<12;i++){
-    const a=i*Math.PI/6, marker=box(scene,[0.07,0.16,0.035],'#333a42',[0,0,0]);
-    marker.position.set(Math.sin(a)*0.82,6.15+Math.cos(a)*0.82,-9.17);
-    marker.rotation.z=-a; clock.add(marker);
-  }
-  const minute=cylinder(clock,0.025,0.04,0.76,'#232a34',[0,0,0],[0,0,0],12);
-  minute.position.set(0,0.37,0.16);
-  const hour=cylinder(clock,0.035,0.055,0.52,'#232a34',[0,0,0],[0,0,0],12);
-  hour.position.set(0,0.25,0.18);
-  minute.rotation.z=-Math.PI/2; hour.rotation.z=-Math.PI/2.8;
+  const clock=new THREE.Group(); clock.position.set(0,6.25,-9.35); scene.add(clock); objects.clock=clock;
+  const rim=new THREE.Mesh(new THREE.TorusGeometry(1.12,0.13,14,64),surfaceMaterial('#9d794d','metal',{metalness:0.72,roughness:0.28,bumpScale:0.012})); clock.add(rim);
+  const face=new THREE.Mesh(new THREE.CircleGeometry(1.02,64),new THREE.MeshBasicMaterial({map:clockFaceTexture()})); face.position.z=0.035; clock.add(face);
+  const center=new THREE.Mesh(new THREE.SphereGeometry(0.075,16,12),surfaceMaterial('#967447','metal',{metalness:0.82,roughness:0.22,bumpScale:0.008})); center.position.z=0.19; clock.add(center);
+  const minute=new THREE.Group(); minute.position.set(0,0,0.16); clock.add(minute);
+  const minuteBlade=new THREE.Mesh(new THREE.BoxGeometry(0.045,0.78,0.035),standard('#202833',{roughness:0.42,metalness:0.42}));
+  minuteBlade.position.y=0.39; minute.add(minuteBlade);
+  const hour=new THREE.Group(); hour.position.set(0,0,0.17); clock.add(hour);
+  const hourBlade=new THREE.Mesh(new THREE.BoxGeometry(0.075,0.57,0.045),standard('#202833',{roughness:0.42,metalness:0.42}));
+  hourBlade.position.y=0.285; hour.add(hourBlade);
+  minute.rotation.z=-Math.PI*(17/30);
+  hour.rotation.z=-Math.PI*((3+17/60)/6);
   objects.clockHands={minute,hour};
 
   // Brass bell and pendulum below the clock.
@@ -145,8 +229,8 @@ export function buildStation(THREE, scene) {
   addPoster(scene,'LAST TRAIN','DEPARTURE 03:17',[-5.8,3.2,-9.40],[1.55,0.95]);
   addPoster(scene,'LOST PROPERTY','ASK AT THE OFFICE',[5.7,2.9,-9.4],[1.4,0.8]);
   for(const z of [4,-2,-7]){
-    box(scene,[2.4,0.22,0.55],'#6b4832',[-3.4,0.78,z]);
-    box(scene,[2.4,0.72,0.14],'#6b4832',[-3.4,1.1,z-0.22]);
+    box(scene,[2.4,0.22,0.55],'#6b4832',[-3.4,0.78,z],{material:surfaceMaterial('#6b4832','wood',{repeat:[2,1]})});
+    box(scene,[2.4,0.72,0.14],'#6b4832',[-3.4,1.1,z-0.22],{material:surfaceMaterial('#6b4832','wood',{repeat:[2,1]})});
     for(const x of [-4.35,-2.45]) cylinder(scene,0.06,0.06,0.7,'#302f33',[x,0.42,z],[0,0,0],10);
   }
   for(const x of [-5.8,5.8]){
@@ -166,9 +250,9 @@ export function buildStation(THREE, scene) {
 
   // Rails, sleepers, gravel and distant signal posts beyond the platform edge.
   box(scene,[15,0.15,4],'#222b35',[0,-0.10,-14.2]);
-  for(let z=-12;z>-23;z-=0.72) box(scene,[13,0.12,0.22],'#554637',[0,-0.11,z]);
-  for(const x of [-2.7,2.7]){
-    box(scene,[0.16,0.19,13],'#707a82',[x,-0.04,-17.2],{material:iron});
+  for(let z=-12;z>-23;z-=0.72) box(scene,[5.4,0.12,0.22],'#554637',[0,-0.11,z],{material:surfaceMaterial('#554637','wood',{repeat:[2,1]})});
+  for(const x of [-1.18,1.18]){
+    box(scene,[0.16,0.19,13],'#707a82',[x,-0.04,-17.2],{material:surfaceMaterial('#707a82','metal',{roughness:0.3,metalness:0.72,bumpScale:0.012})});
   }
   for(const x of [-5,5]){
     box(scene,[0.16,4.5,0.16],'#343b45',[x,2.2,-22]);
@@ -178,9 +262,9 @@ export function buildStation(THREE, scene) {
   }
 
   // Train: stylized locomotive and carriage with windows, wheels and brass trim.
-  const train=new THREE.Group(); train.position.set(-18,0,-17.5); scene.add(train); objects.train=train;
-  box(train,[4.9,1.7,2.3],'#25394b',[0,1.55,0]);
-  box(train,[2.7,1.2,2.2],'#3a4e61',[-0.85,2.8,0]);
+  const train=new THREE.Group(); train.position.set(0,0,-29); train.rotation.y=Math.PI/2; scene.add(train); objects.train=train;
+  box(train,[4.9,1.7,2.3],'#25394b',[0,1.55,0],{material:surfaceMaterial('#25394b','metal',{roughness:0.34,metalness:0.66,bumpScale:0.012})});
+  box(train,[2.7,1.2,2.2],'#3a4e61',[-0.85,2.8,0],{material:surfaceMaterial('#3a4e61','metal',{roughness:0.38,metalness:0.58,bumpScale:0.012})});
   cylinder(train,0.62,0.62,0.9,'#222d38',[1.75,2.4,0],[0,0,Math.PI/2],24);
   cylinder(train,0.2,0.2,1.8,'#252f3a',[-1.35,3.6,0],[0,0,0],16);
   const smoke=new THREE.Mesh(new THREE.SphereGeometry(0.5,16,12),new THREE.MeshBasicMaterial({color:'#b7c3cc',transparent:true,opacity:0.5}));
