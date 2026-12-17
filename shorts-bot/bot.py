@@ -46,17 +46,52 @@ def duration(path):
 
 # ---------- 1. plan (LLM + performance feedback) ----------
 def perf_summary(h):
-    done = [v for v in h if v.get("stats", {}).get("views") is not None]
-    if not done:
-        return "No data yet. Experiment: pick varied hook styles and topics."
-    done.sort(key=lambda v: v["stats"]["views"], reverse=True)
+    # Compare videos at the same age; early performance is too noisy to rank.
+    eligible = []
+    for v in h:
+        snapshots = v.get("snapshots", [])
+        for target_age in (2, 7):
+            match = next((x for x in reversed(snapshots)
+                          if x.get("age_days") == target_age), None)
+            if match is not None:
+                eligible.append((target_age, v, match))
+                break
 
-    def line(v):
-        s = v["stats"]
-        return (f'- "{v["title"]}" | hook: {v["hook_style"]} | views {s.get("views")} '
-                f'| avg % viewed {s.get("avg_pct")} | likes {s.get("likes")}')
-    return ("BEST:\n" + "\n".join(map(line, done[:5])) +
-            "\nWORST:\n" + "\n".join(map(line, done[-5:])))
+    if len(eligible) < 5:
+        return (
+            f"Only {len(eligible)} videos have comparable age-based snapshots. "
+            "Not enough evidence to declare winners or losers. Test varied topics "
+            "and hooks; do not overfit to early views."
+        )
+
+    sections = []
+    for age in (2, 7):
+        cohort = [(v, snap) for a, v, snap in eligible if a == age]
+        if len(cohort) < 3:
+            continue
+        cohort.sort(key=lambda item: item[1].get("views", 0), reverse=True)
+
+        def line(item):
+            v, snap = item
+            return (
+                f'- "{v["title"]}" | topic: {v.get("topic", "unknown")} '
+                f'| hook: {v.get("hook_style", "unknown")} '
+                f'| views {snap.get("views", 0)} | likes {snap.get("likes", 0)} '
+                f'| comments {snap.get("comments", 0)}'
+            )
+
+        sections.append(
+            f"VIDEOS AT {age} DAYS OLD (same-age comparison):\\n"
+            + "TOP:\\n" + "\\n".join(line(x) for x in cohort[:3])
+            + "\\nBOTTOM:\\n" + "\\n".join(line(x) for x in cohort[-3:])
+        )
+
+    if not sections:
+        return (
+            "Snapshots exist, but there are not enough videos in the same age "
+            "group to compare reliably. Keep experimenting; do not declare winners."
+        )
+    return "\\n\\n".join(sections)
 
 
 def gemini(prompt):
@@ -281,21 +316,35 @@ def make():
 def analyze():
     h = load()
     if not h:
+        print("no videos to analyze")
         return
-    c = creds()
-    yt = build("youtube", "v3", credentials=c)
-    ya = build("youtubeAnalytics", "v2", credentials=c)
+    yt = build("youtube", "v3", credentials=creds())
+    ya = build("youtubeAnalytics", "v2", credentials=creds())
     by_id = {v["video_id"]: v for v in h}
     ids = list(by_id)
+    today = dt.date.today()
+
     for i in range(0, len(ids), 50):
         r = yt.videos().list(part="statistics", id=",".join(ids[i:i + 50])).execute()
         for it in r.get("items", []):
             st = it["statistics"]
-            by_id[it["id"]].setdefault("stats", {}).update(
-                views=int(st.get("viewCount", 0)),
-                likes=int(st.get("likeCount", 0)),
-                comments=int(st.get("commentCount", 0)))
-    today = dt.date.today()
+            v = by_id[it["id"]]
+            current = {
+                "views": int(st.get("viewCount", 0)),
+                "likes": int(st.get("likeCount", 0)),
+                "comments": int(st.get("commentCount", 0)),
+            }
+            v.setdefault("stats", {}).update(current)
+            age = (today - dt.date.fromisoformat(v["date"])).days
+            snapshots = v.setdefault("snapshots", [])
+            # One snapshot per age-day; reruns update that day's values.
+            existing = next((x for x in snapshots if x.get("age_days") == age), None)
+            snapshot = {"date": today.isoformat(), "age_days": age, **current}
+            if existing is None:
+                snapshots.append(snapshot)
+            else:
+                existing.update(snapshot)
+
     for v in h:
         age = (today - dt.date.fromisoformat(v["date"])).days
         if age < 2 or age > 60:
@@ -307,10 +356,11 @@ def analyze():
                 filters=f"video=={v['video_id']}").execute()
             row = (r.get("rows") or [[None, None]])[0]
             v["stats"]["avg_pct"], v["stats"]["avg_sec"] = row[0], row[1]
-        except Exception as e:  # analytics lags; don't crash the run
+        except Exception as e:
             print("analytics skipped for", v["video_id"], e)
+
     save(h)
-    print("analyzed", len(h), "videos")
+    print("analyzed", len(h), "videos; stored age-based snapshots")
 
 
 if __name__ == "__main__":
