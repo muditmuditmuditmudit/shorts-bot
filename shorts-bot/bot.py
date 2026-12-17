@@ -55,7 +55,6 @@ def perf_summary(h):
                           if x.get("age_days") == target_age), None)
             if match is not None:
                 eligible.append((target_age, v, match))
-                break
 
     if len(eligible) < 5:
         return (
