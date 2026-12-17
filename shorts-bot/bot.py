@@ -1,6 +1,7 @@
 """Shorts bot: `python bot.py analyze` then `python bot.py make`."""
 import asyncio, datetime as dt, json, os, random, shutil, subprocess, sys
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import edge_tts
 import requests
@@ -299,7 +300,40 @@ def upload(path, p):
     return resp["id"]
 
 
-def make():
+TIME_SLOTS = ["08:00", "12:00", "16:00", "20:00"]  # India time
+
+
+def choose_posting_slot(h):
+    # Compare views at the same age (2 days). Give each slot two trials,
+    # then balance measured performance with exploration (UCB).
+    results = {slot: [] for slot in TIME_SLOTS}
+    for video in h:
+        slot = video.get("posting_slot")
+        if slot not in results:
+            continue
+        snap = next((s for s in video.get("snapshots", [])
+                     if s.get("age_days") == 2), None)
+        if snap is not None:
+            results[slot].append(int(snap.get("views", 0)))
+
+    counts = {slot: len(values) for slot, values in results.items()}
+    least_tested = min(counts.values())
+    if least_tested < 2:
+        candidates = [slot for slot in TIME_SLOTS if counts[slot] == least_tested]
+        return random.choice(candidates)
+
+    import math
+    total = sum(counts.values())
+    scores = {}
+    for slot, values in results.items():
+        average = sum(values) / len(values)
+        exploration = 100 * math.sqrt(2 * math.log(total + 1) / len(values))
+        scores[slot] = average + exploration
+    best = max(scores.values())
+    return random.choice([slot for slot, score in scores.items() if score == best])
+
+
+def make(posting_slot=None):
     h = load()
     p = plan(h)
     print("plan:", p["title"], "|", p["hook_style"])
@@ -307,8 +341,20 @@ def make():
     vid = upload(final, p)
     h.append({"video_id": vid, "title": p["title"], "topic": p["topic"],
               "hook_style": p["hook_style"], "date": dt.date.today().isoformat(),
-              "stats": {}})
+              "posting_slot": posting_slot, "stats": {}})
     save(h)
+
+
+def scheduled():
+    now = dt.datetime.now(ZoneInfo("Asia/Kolkata"))
+    current_slot = now.strftime("%H:00")
+    selected_slot = choose_posting_slot(load())
+    print(f"Adaptive timing: selected {selected_slot} IST; current slot {current_slot} IST")
+    if current_slot != selected_slot:
+        print("Not the selected posting window; skipping this run.")
+        return
+    analyze()
+    make(selected_slot)
 
 
 # ---------- 6. analytics feedback ----------
@@ -363,4 +409,4 @@ def analyze():
 
 
 if __name__ == "__main__":
-    {"make": make, "analyze": analyze}[sys.argv[1]]()
+    {"make": make, "analyze": analyze, "scheduled": scheduled}[sys.argv[1]]()
