@@ -12,6 +12,7 @@ from googleapiclient.http import MediaFileUpload
 ROOT = Path(__file__).parent
 CFG = json.loads((ROOT / "config.json").read_text())
 HIST = ROOT / "data" / "history.json"
+SCHEDULE = ROOT / "data" / "schedule.json"
 WORK = ROOT / "work"
 
 
@@ -303,9 +304,12 @@ def upload(path, p):
 TIME_SLOTS = ["08:00", "12:00", "16:00", "20:00"]  # India time
 
 
-def choose_posting_slot(h):
-    # Compare views at the same age (2 days). Give each slot two trials,
-    # then balance measured performance with exploration (UCB).
+def choose_posting_slots(h, available_slots):
+    # Select two distinct daily slots. First give under-tested slots priority;
+    # after each slot has two age-matched trials, use an explore/exploit score.
+    if not available_slots:
+        return []
+
     results = {slot: [] for slot in TIME_SLOTS}
     for video in h:
         slot = video.get("posting_slot")
@@ -316,21 +320,31 @@ def choose_posting_slot(h):
         if snap is not None:
             results[slot].append(int(snap.get("views", 0)))
 
-    counts = {slot: len(values) for slot, values in results.items()}
-    least_tested = min(counts.values())
-    if least_tested < 2:
-        candidates = [slot for slot in TIME_SLOTS if counts[slot] == least_tested]
-        return random.choice(candidates)
-
     import math
+    counts = {slot: len(results[slot]) for slot in available_slots}
+    if min(counts.values()) < 2:
+        ordered = sorted(available_slots, key=lambda slot: (counts[slot], random.random()))
+        return ordered[:2]
+
     total = sum(counts.values())
     scores = {}
-    for slot, values in results.items():
+    for slot in available_slots:
+        values = results[slot]
         average = sum(values) / len(values)
         exploration = 100 * math.sqrt(2 * math.log(total + 1) / len(values))
         scores[slot] = average + exploration
-    best = max(scores.values())
-    return random.choice([slot for slot, score in scores.items() if score == best])
+    return sorted(available_slots, key=lambda slot: scores[slot], reverse=True)[:2]
+
+
+def read_schedule():
+    if SCHEDULE.exists():
+        return json.loads(SCHEDULE.read_text())
+    return {}
+
+
+def write_schedule(data):
+    SCHEDULE.parent.mkdir(parents=True, exist_ok=True)
+    SCHEDULE.write_text(json.dumps(data, indent=2))
 
 
 def make(posting_slot=None):
@@ -347,14 +361,34 @@ def make(posting_slot=None):
 
 def scheduled():
     now = dt.datetime.now(ZoneInfo("Asia/Kolkata"))
+    today = now.date().isoformat()
     current_slot = now.strftime("%H:00")
-    selected_slot = choose_posting_slot(load())
-    print(f"Adaptive timing: selected {selected_slot} IST; current slot {current_slot} IST")
-    if current_slot != selected_slot:
-        print("Not the selected posting window; skipping this run.")
+    schedule = read_schedule()
+
+    # Freeze today's two choices on the first scheduled run so all four
+    # workflow invocations agree on the same daily plan.
+    if schedule.get("date") != today:
+        available = [slot for slot in TIME_SLOTS if slot >= current_slot]
+        selected = choose_posting_slots(load(), available)
+        schedule = {"date": today, "slots": selected, "completed": []}
+        write_schedule(schedule)
+        print("Created today's adaptive schedule:", selected)
+
+    selected_slots = schedule.get("slots", [])
+    completed = schedule.setdefault("completed", [])
+    print(f"Adaptive timing: selected {selected_slots} IST; current slot {current_slot} IST")
+    if current_slot not in selected_slots:
+        print("This is not one of today's selected posting windows; skipping.")
         return
+    if current_slot in completed:
+        print("This posting window has already uploaded today; skipping duplicate.")
+        return
+
     analyze()
-    make(selected_slot)
+    make(current_slot)
+    completed.append(current_slot)
+    write_schedule(schedule)
+    print("Completed today's posting slots:", completed)
 
 
 # ---------- 6. analytics feedback ----------
