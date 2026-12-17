@@ -4,14 +4,16 @@ const smooth = x => x*x*(3-2*x);
 const mix = (a,b,t) => a+(b-a)*t;
 function mix3(a,b,t){return new THREE.Vector3(mix(a[0],b[0],t),mix(a[1],b[1],t),mix(a[2],b[2],t));}
 
-// Each shot is an intentional cut with its own camera path, not one generic zoom.
+// Purposeful shot-by-shot camera choreography with safe margins for vertical framing.
 const shots = [
-  {start:0,end:2.1,from:[-6.8,8.3,14.8],to:[-2.8,5.0,10.5],lookFrom:[0,2,-4],lookTo:[0,3,-7]},
-  {start:2.1,end:4.0,from:[-3.8,3.4,8.4],to:[-1.4,3.0,6.3],lookFrom:[0.8,1.8,-1],lookTo:[1.0,2.0,-3.6]},
-  {start:4.0,end:5.7,from:[-0.6,6.5,1.7],to:[0.2,6.1,1.4],lookFrom:[0,6.2,-9.2],lookTo:[0,6.2,-9.2]},
-  {start:5.7,end:8.3,from:[4.8,3.8,7.5],to:[2.1,3.3,5.4],lookFrom:[0.4,2.0,-4],lookTo:[0.1,2.2,-8]},
-  {start:8.3,end:10.1,from:[-5.5,2.5,4.4],to:[-2.0,2.8,3.2],lookFrom:[-1,1.7,-16],lookTo:[3.5,2.0,-16]},
-  {start:10.1,end:12.0,from:[-5.0,5.7,13.2],to:[-2.4,4.0,9.4],lookFrom:[0,2.2,-5],lookTo:[0,3.4,-8.5]}
+  {start:0,end:5.2,from:[0,8.4,18.5],to:[0,7.0,15.5],lookFrom:[0,3.8,-5.4],lookTo:[0,3.5,-6.7]},
+  {start:5.2,end:10.2,from:[4.3,3.4,9.3],to:[3.1,3.0,7.0],lookFrom:[1.0,1.8,1.2],lookTo:[1.0,1.75,1.4]},
+  {start:10.2,end:14.8,from:[0.1,7.0,-3.2],to:[0.0,6.75,-4.0],lookFrom:[0,6.25,-9.35],lookTo:[0,6.25,-9.35]},
+  {start:14.8,end:20.5,from:[4.8,3.4,-0.2],to:[2.4,3.1,-1.2],lookFrom:[0.0,2.5,-9.2],lookTo:[-0.5,2.5,-9.2]},
+  {start:20.5,end:28.5,from:[6.2,4.1,4.5],to:[3.0,3.3,1.0],lookFrom:[0,1.5,-21],lookTo:[0,1.6,-16]},
+  {start:28.5,end:33.5,from:[3.7,3.0,7.8],to:[2.2,2.8,5.7],lookFrom:[1.0,1.5,1.5],lookTo:[0.5,1.7,1.2]},
+  {start:33.5,end:38.0,from:[-4.8,5.5,9.5],to:[-2.4,4.7,6.5],lookFrom:[0,2.4,-8.0],lookTo:[0,3.0,-9.2]},
+  {start:38.0,end:42.0,from:[0,7.6,17.0],to:[0,6.9,14.5],lookFrom:[0,3.5,-6.5],lookTo:[0,3.5,-7.0]}
 ];
 
 export function applyCinematicCamera(camera,time){
@@ -21,9 +23,8 @@ export function applyCinematicCamera(camera,time){
   const eased=smooth(u);
   const p=mix3(shot.from,shot.to,eased);
   const target=mix3(shot.lookFrom,shot.lookTo,eased);
-  // Tiny controlled motion keeps shots alive without making the camera feel unstable.
-  p.x += Math.sin(time*1.4)*0.045;
-  p.y += Math.sin(time*1.1)*0.025;
+  p.x += Math.sin(time*1.15)*0.025;
+  p.y += Math.sin(time*0.9)*0.018;
   camera.position.copy(p);
   camera.lookAt(target);
 }
