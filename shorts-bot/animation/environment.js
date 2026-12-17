@@ -262,7 +262,7 @@ export function buildStation(THREE, scene) {
   }
 
   // Train: stylized locomotive and carriage with windows, wheels and brass trim.
-  const train=new THREE.Group(); train.position.set(0,0,-29); train.rotation.y=Math.PI/2; scene.add(train); objects.train=train;
+  const train=new THREE.Group(); train.position.set(0,0,-29); train.rotation.y=-Math.PI/2; scene.add(train); objects.train=train;
   box(train,[4.9,1.7,2.3],'#25394b',[0,1.55,0],{material:surfaceMaterial('#25394b','metal',{roughness:0.34,metalness:0.66,bumpScale:0.012})});
   box(train,[2.7,1.2,2.2],'#3a4e61',[-0.85,2.8,0],{material:surfaceMaterial('#3a4e61','metal',{roughness:0.38,metalness:0.58,bumpScale:0.012})});
   cylinder(train,0.62,0.62,0.9,'#222d38',[1.75,2.4,0],[0,0,Math.PI/2],24);
