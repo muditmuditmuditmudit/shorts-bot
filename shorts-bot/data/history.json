@@ -9,6 +9,15 @@
       "views": 1,
       "likes": 0,
       "comments": 0
-    }
+    },
+    "snapshots": [
+      {
+        "date": "2026-12-17",
+        "age_days": 0,
+        "views": 1,
+        "likes": 0,
+        "comments": 0
+      }
+    ]
   }
 ]
