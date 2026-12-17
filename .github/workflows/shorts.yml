@@ -1,8 +1,6 @@
 name: shorts
 on:
-  schedule:
-    # Candidate posting windows: 08:00, 12:00, 16:00, 20:00 IST
-    - cron: "30 2,6,10,14 * * *"
+  # Scheduled uploads are temporarily paused while the illustrated-story renderer is built.
   workflow_dispatch:
     inputs:
       task:
