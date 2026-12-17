@@ -19,7 +19,7 @@ await new Promise(r=>server.on('listening',r));
 let browser;
 try{
  browser=await chromium.launch({headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
- const page=await browser.newPage({viewport:{width:480,height:854},deviceScaleFactor:1});
+ const page=await browser.newPage({viewport:{width:540,height:960},deviceScaleFactor:1});
  page.on('pageerror',e=>console.error('Browser page error:',e.stack||e.message));
  page.on('console',m=>{if(m.type()==='error')console.error('Browser console:',m.text());});
  page.on('requestfailed',r=>console.error('Request failed:',r.url(),r.failure()?.errorText));
