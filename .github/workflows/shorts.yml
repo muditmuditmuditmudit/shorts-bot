@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: "Choose a safe task"
+        description: "Generate a fact-video preview or analyze channel performance"
         required: true
         type: choice
         default: preview
@@ -23,6 +23,7 @@ env:
   YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
   YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
   YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+  COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
 
 defaults:
   run:
@@ -41,17 +42,13 @@ jobs:
           python-version: "3.12"
       - name: Install Python dependencies
         run: pip install -r requirements.txt
-      - name: Render animated story preview
+      - name: Generate fact-video preview
         if: inputs.task == 'preview'
         run: |
-          cd animation
-          npm install
-          npx playwright install chromium --with-deps
-          npm run preview
+          python bot.py preview
       - name: Verify preview duration and audio
         if: inputs.task == 'preview'
         run: |
-          cd animation
           python - <<'PY'
           import json, subprocess
           raw = subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration:stream=codec_type','-of','json','preview.mp4'])
@@ -66,7 +63,7 @@ jobs:
         if: inputs.task == 'preview'
         uses: actions/upload-artifact@v4
         with:
-          name: animated-story-preview
+          name: fact-video-preview
           path: shorts-bot/animation/preview.mp4
           if-no-files-found: error
       - name: Analyze performance
