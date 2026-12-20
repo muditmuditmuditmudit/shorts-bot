@@ -157,7 +157,7 @@ EDITORIAL RULES:
 - Give 2-3 source URLs from reputable primary or established reference sources in "sources".
   Sources must directly support the central claim; never fabricate URLs. If you cannot provide
   credible sources, choose a different, well-established fact.
-- Narration: {CFG['target_words']} words, roughly 35-50 seconds. Conversational, vivid, easy to understand.
+- Narration MUST contain 145-170 words total across all scenes (roughly 45-60 seconds). Count the words before returning JSON; never return a shorter script.
 - Hook in the first sentence; explain the fact clearly; end with a memorable payoff, not a subscribe request.
 - Split into 6-9 scenes. Each scene must have narration plus a concrete visual_query for relevant,
   searchable real footage (not generic queries). Vary wide, medium and close-up visual ideas.
@@ -170,6 +170,9 @@ Return ONLY JSON:
  "scenes": [{{"narration": str, "visual_query": str}}]}}"""
     p = gemini(prompt)
     assert 6 <= len(p["scenes"]) <= 9, "scene count outside 6-9"
+    word_count = sum(len(sc["narration"].split()) for sc in p["scenes"])
+    if word_count < 140:
+        raise RuntimeError(f"Gemini script too short ({word_count} words; need at least 140). Preview stopped rather than producing an undersized Short.")
     assert p.get("sources") and len(p["sources"]) >= 2, "credible source URLs required"
     assert all(sc.get("narration") and sc.get("visual_query") for sc in p["scenes"]), "incomplete scene"
     p["description"] = p.get("description", "").strip() + "\n\nSources:\n" + "\n".join(p["sources"][:3])
@@ -197,9 +200,14 @@ def fetch_clip(query, out, used, fallback_clips):
     headers = {"x-api-key": api_key} if api_key else {}
     words = [w for w in query.replace(",", " ").split() if len(w) > 2]
     short_query = " ".join(words[-4:]) if words else CFG.get("fallback_query", "nature")
+    # Try concise subject keywords as well as the full cinematic prompt;
+    # stock libraries often return nothing for long, overly specific searches.
+    keywords = [w.strip(".,!?") for w in query.lower().split()
+                if len(w.strip(".,!?")) > 3]
+    subject_queries = keywords[-5:] + ["animals", "wildlife", "nature"]
     queries = list(dict.fromkeys([
-        query, short_query, CFG.get("fallback_query", "nature"),
-        "nature animals technology",
+        query, short_query, *subject_queries,
+        CFG.get("fallback_query", "nature"),
     ]))
     for q in queries:
         try:
