@@ -176,40 +176,63 @@ async def tts(text, path):
 
 
 # ---------- 3. footage ----------
-def fetch_clip(query, out, used):
-    headers = {"x-api-key": os.environ["COVERR_API_KEY"]}
+def fetch_clip(query, out, used, fallback_clips):
+    """Fetch relevant stock footage, then degrade gracefully instead of aborting."""
+    api_key = os.environ.get("COVERR_API_KEY", "")
+    headers = {"x-api-key": api_key} if api_key else {}
+    words = [w for w in query.replace(",", " ").split() if len(w) > 2]
+    short_query = " ".join(words[-4:]) if words else CFG.get("fallback_query", "nature")
+    queries = list(dict.fromkeys([
+        query, short_query, CFG.get("fallback_query", "nature"),
+        "nature animals technology",
+    ]))
+    for q in queries:
+        try:
+            response = requests.get(
+                "https://api.coverr.co/videos", headers=headers,
+                params={"query": q, "page_size": 30,
+                        "filter": "is_premium:false", "urls": "true"},
+                timeout=30,
+            )
+            response.raise_for_status()
+            videos = [
+                video for video in response.json().get("hits", [])
+                if video.get("id") not in used
+                and video.get("urls", {}).get("mp4_download")
+            ]
+            if not videos:
+                print(f"No Coverr results for: {q}")
+                continue
+            videos.sort(key=lambda video: not video.get("is_vertical", False))
+            candidates = random.sample(videos[:min(10, len(videos))], min(5, len(videos)))
+            for video in candidates:
+                try:
+                    download = requests.get(video["urls"]["mp4_download"], timeout=180)
+                    download.raise_for_status()
+                    if len(download.content) < 100_000:
+                        continue
+                    out.write_bytes(download.content)
+                    used.add(video["id"])
+                    fallback_clips.append(out)
+                    print(f"Using Coverr footage for: {q}")
+                    return
+                except requests.RequestException as exc:
+                    print(f"Coverr clip download failed; trying another: {exc}")
+        except (requests.RequestException, ValueError) as exc:
+            print(f"Coverr search failed for '{q}': {exc}")
 
-    for q in (query, CFG["fallback_query"]):
-        response = requests.get(
-            "https://api.coverr.co/videos",
-            headers=headers,
-            params={
-                "query": q,
-                "page_size": 20,
-                "filter": "is_premium:false",
-                "urls": "true",
-            },
-            timeout=30,
-        )
-        response.raise_for_status()
-        videos = [
-            video for video in response.json().get("hits", [])
-            if video.get("id") not in used
-            and video.get("urls", {}).get("mp4_download")
-        ]
-        if not videos:
-            continue
-
-        # Prefer portrait clips, but use landscape clips if necessary.
-        videos.sort(key=lambda video: not video.get("is_vertical", False))
-        video = random.choice(videos[:5])
-        download = requests.get(video["urls"]["mp4_download"], timeout=180)
-        download.raise_for_status()
-        out.write_bytes(download.content)
-        used.add(video["id"])
+    if fallback_clips:
+        source = random.choice(fallback_clips)
+        shutil.copy2(source, out)
+        print(f"Using previously downloaded footage as fallback for: {query}")
         return
 
-    raise RuntimeError(f"no free Coverr footage found for {query}")
+    print(f"WARNING: no stock footage available for '{query}'; using generated fallback background")
+    run("ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+        "color=c=0x172235:s=1080x1920:r=30,noise=alls=5:allf=t+u",
+        "-t", "8", "-vf",
+        "drawbox=x='(w-260)/2+80*sin(t/2)':y=420:w=260:h=260:color=0x344b68@0.35:t=fill,format=yuv420p",
+        "-an", "-c:v", "libx264", "-preset", "veryfast", out)
 
 
 # ---------- 4. captions + assembly ----------
@@ -246,7 +269,7 @@ def build_video(p):
     if WORK.exists():
         shutil.rmtree(WORK)
     WORK.mkdir()
-    used, all_words, offset = set(), [], 0.0
+    used, fallback_clips, all_words, offset = set(), [], [], 0.0
     scene_vids, scene_auds = [], []
 
     for i, sc in enumerate(p["scenes"]):
@@ -255,7 +278,7 @@ def build_video(p):
         d = duration(aud) + 0.15
         all_words += [(w, s + offset, dur) for w, s, dur in words]
         offset += d
-        fetch_clip(sc["visual_query"], raw, used)
+        fetch_clip(sc["visual_query"], raw, used, fallback_clips)
         run("ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", raw,
             "-t", f"{d:.2f}", "-an",
             "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0007,1.035)':d=1:s=1080x1920:fps=30,setsar=1",
