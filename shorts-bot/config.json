@@ -3,7 +3,7 @@
   "audience": "curious general audience",
   "voice": "en-US-AndrewNeural",
   "rate": "+3%",
-  "target_words": 125,
+  "target_words": 155,
   "hook_styles": ["impossible_question", "unexpected_reveal", "strange_detail", "myth_vs_fact", "hidden_mechanism"],
   "fallback_query": "science nature history",
   "extra_rules": "Use specific, educational facts with a clear explanation and payoff. Prioritize visual subjects that can be illustrated with real footage. Avoid repetitive listicle formats, unsupported sensational claims, graphic content and medical advice. Every scene must have a distinct visual idea that directly matches its narration."
