@@ -51,7 +51,7 @@ jobs:
         run: |
           python - <<'PY'
           import json, subprocess
-          raw = subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration:stream=codec_type','-of','json','preview.mp4'])
+          raw = subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration:stream=codec_type','-of','json','work/final.mp4'])
           info = json.loads(raw)
           duration = float(info['format']['duration'])
           kinds = {stream['codec_type'] for stream in info.get('streams', [])}
@@ -64,7 +64,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fact-video-preview
-          path: shorts-bot/animation/preview.mp4
+          path: shorts-bot/work/final.mp4
           if-no-files-found: error
       - name: Analyze performance
         if: inputs.task == 'analyze'
