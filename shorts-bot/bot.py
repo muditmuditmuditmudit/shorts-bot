@@ -121,31 +121,43 @@ def gemini(prompt):
 
 
 def plan(h):
-    used_hooks = [v["hook_style"] for v in h]
-    prompt = f"""You run a YouTube Shorts channel. Niche: {CFG['niche']}. Audience: {CFG['audience']}.
+    used_hooks = [v.get("hook_style", "unknown") for v in h]
+    used_topics = [v.get("topic", "") for v in h][-100:]
+    prompt = f"""You are the writer and visual editor for a high-quality educational YouTube Shorts channel.
+Niche: {CFG['niche']}. Audience: {CFG['audience']}.
 
-Past performance (learn from it; double down on what works, drop what doesn't):
+PERFORMANCE LESSONS:
 {perf_summary(h)}
 
 Hook styles used so far: {used_hooks}
 Available hook styles: {CFG['hook_styles']}
-If there are fewer than 15 videos of data, choose the least-used hook style to experiment.
+If fewer than 15 videos have comparable analytics, experiment with the least-used hook style.
+Previously covered topics (avoid these and close paraphrases): {used_topics}
 
-Titles already made (do NOT repeat topics): {[v['title'] for v in h][-60:]}
-
-Write the next Short. Rules:
-- About {CFG['target_words']} words of narration total (25-40 seconds spoken).
-- First sentence is a strong hook in the chosen style. End with a satisfying close, no "like and subscribe".
-- Split into 5-8 scenes. Each scene has short narration and a 2-3 word stock-footage search query
-  that is concrete and filmable (e.g. "ocean waves", "person typing").
+Create ONE surprising, accurate, self-contained fact Short.
+EDITORIAL RULES:
+- Choose a specific, verifiable fact with a clear payoff. Avoid vague trivia, myths, clickbait,
+  conspiracy claims, medical advice, graphic events, and claims about living private people.
+- Do not invent quotes, dates, numbers, studies, or causal explanations. If uncertain, choose another fact.
+- Give 2-3 source URLs from reputable primary or established reference sources in "sources".
+  Sources must directly support the central claim; never fabricate URLs. If you cannot provide
+  credible sources, choose a different, well-established fact.
+- Narration: {CFG['target_words']} words, roughly 35-50 seconds. Conversational, vivid, easy to understand.
+- Hook in the first sentence; explain the fact clearly; end with a memorable payoff, not a subscribe request.
+- Split into 6-9 scenes. Each scene must have narration plus a concrete visual_query for relevant,
+  searchable real footage (not generic queries). Vary wide, medium and close-up visual ideas.
+- Keep visual queries literal and filmable. Do not request text baked into footage.
 - {CFG['extra_rules']}
 
 Return ONLY JSON:
-{{"topic": str, "title": str (max 80 chars, no hashtags), "description": str (2 sentences),
- "tags": [str], "hook_style": str,
+{{"topic": str, "title": str (max 80 chars, no hashtags), "description": str,
+ "tags": [str], "hook_style": str, "sources": [str],
  "scenes": [{{"narration": str, "visual_query": str}}]}}"""
     p = gemini(prompt)
-    assert len(p["scenes"]) >= 4, "too few scenes"
+    assert 6 <= len(p["scenes"]) <= 9, "scene count outside 6-9"
+    assert p.get("sources") and len(p["sources"]) >= 2, "credible source URLs required"
+    assert all(sc.get("narration") and sc.get("visual_query") for sc in p["scenes"]), "incomplete scene"
+    p["description"] = p.get("description", "").strip() + "\n\nSources:\n" + "\n".join(p["sources"][:3])
     return p
 
 
@@ -246,7 +258,7 @@ def build_video(p):
         fetch_clip(sc["visual_query"], raw, used)
         run("ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", raw,
             "-t", f"{d:.2f}", "-an",
-            "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1",
+            "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0007,1.035)':d=1:s=1080x1920:fps=30,setsar=1",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", vid)
         # pad audio so it matches the scene length exactly
         padded = WORK / f"p{i}.m4a"
@@ -267,8 +279,17 @@ def build_video(p):
     write_ass(all_words, ass)
 
     final = WORK / "final.mp4"
-    run("ffmpeg", "-y", "-loglevel", "error", "-i", WORK / "video.mp4", "-i", WORK / "audio.m4a",
-        "-vf", f"subtitles={ass}", "-c:v", "libx264", "-preset", "veryfast",
+    # Quiet original ambient bed: synthesized locally, so no music licensing/API dependency.
+    bed = WORK / "ambient.m4a"
+    total = max(1.0, offset)
+    run("ffmpeg", "-y", "-loglevel", "error",
+        "-f", "lavfi", "-i", f"anoisesrc=color=brown:amplitude=0.08:duration={total:.2f}:sample_rate=44100",
+        "-af", "lowpass=f=180,volume=0.10,afade=t=in:st=0:d=1.5,afade=t=out:st=0:d=2",
+        "-c:a", "aac", "-b:a", "96k", bed)
+    run("ffmpeg", "-y", "-loglevel", "error", "-i", WORK / "video.mp4",
+        "-i", WORK / "audio.m4a", "-i", bed,
+        "-filter_complex", f"[0:v]subtitles={ass}[v];[1:a][2:a]amix=inputs=2:duration=first:weights=1 0.16[a]",
+        "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast",
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "-movflags", "+faststart", final)
     print(f"built {final} ({duration(final):.1f}s)")
     return final
@@ -345,6 +366,16 @@ def read_schedule():
 def write_schedule(data):
     SCHEDULE.parent.mkdir(parents=True, exist_ok=True)
     SCHEDULE.write_text(json.dumps(data, indent=2))
+
+
+def preview():
+    h = load()
+    p = plan(h)
+    print("PREVIEW ONLY — no upload will occur")
+    print("plan:", p["title"], "|", p["hook_style"])
+    print("sources:", p.get("sources", []))
+    final = build_video(p)
+    print("Preview ready:", final)
 
 
 def make(posting_slot=None):
@@ -443,4 +474,4 @@ def analyze():
 
 
 if __name__ == "__main__":
-    {"make": make, "analyze": analyze, "scheduled": scheduled}[sys.argv[1]]()
+    {"make": make, "preview": preview, "analyze": analyze, "scheduled": scheduled}[sys.argv[1]]()
