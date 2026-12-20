@@ -102,19 +102,34 @@ def gemini(prompt):
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 1.0},
     }
-    for attempt in range(4):
-        r = requests.post(
-            url, params={"key": os.environ["GEMINI_API_KEY"]},
-            json=payload, timeout=120)
-        if r.status_code not in (429, 500, 502, 503, 504):
+    retryable = (429, 500, 502, 503, 504)
+    last_error = None
+    for attempt in range(7):
+        try:
+            r = requests.post(
+                url, params={"key": os.environ["GEMINI_API_KEY"]},
+                json=payload, timeout=120)
+        except requests.RequestException as exc:
+            last_error = str(exc)
+            r = None
+        if r is not None and r.status_code not in retryable:
             r.raise_for_status()
             break
-        if attempt == 3:
+        if r is not None:
+            last_error = f"HTTP {r.status_code}: {r.text[:1000]}"
+            retry_after = r.headers.get("Retry-After")
+        else:
+            retry_after = None
+        if attempt == 6:
             raise RuntimeError(
-                f"Gemini remained unavailable after 4 attempts "
-                f"(HTTP {r.status_code}): {r.text[:1000]}")
-        wait = min(60, 5 * (2 ** attempt))
-        print(f"Gemini returned HTTP {r.status_code}; retrying in {wait}s...")
+                f"Gemini unavailable after 7 attempts. Last error: {last_error}")
+        wait = min(120, 10 * (2 ** attempt))
+        try:
+            if retry_after:
+                wait = max(wait, min(180, int(retry_after)))
+        except (TypeError, ValueError):
+            pass
+        print(f"Gemini unavailable ({last_error}); retrying in {wait}s...", flush=True)
         import time
         time.sleep(wait)
     return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
